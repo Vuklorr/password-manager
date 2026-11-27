@@ -15,8 +15,9 @@
 .generator button { min-height: 45px; }
 .entropy { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .entropy output { flex-basis: 100%; }
-#secret-dialog { width: min(460px, calc(100% - 36px)); color: var(--ink); }
-#secret-dialog::backdrop { background: #152c3270; }
+#secret-dialog, #import-dialog { width: min(460px, calc(100% - 36px)); max-height: calc(100% - 36px); overflow-y: auto; color: var(--ink); }
+#secret-dialog::backdrop, #import-dialog::backdrop { background: #152c3270; }
+.vault-actions { flex-wrap: wrap; justify-content: flex-end; }
 #secret-error { color: #8d342f; }
 @media (max-width: 560px) {
   .generator { grid-template-columns: minmax(0, 1fr) 5.5rem; }

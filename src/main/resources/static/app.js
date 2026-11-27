@@ -1,10 +1,12 @@
 import {api} from './lib/api.js';
 import {deriveKeys, encryptEntry, decryptEntry, generatePassword, passwordEntropy, newSecret, randomSalt, normalizeEmail} from './lib/crypto.js';
 import {trustedOrigin} from './lib/origin.js';
+import {parseBackup, prepareBackupImport} from './backup.js';
 
 const $ = id => document.getElementById(id);
 let registering = false, session = null, key = null, email = '', salt = '', entries = [], editing = null, recoverySecret = '';
 let secretVerifier = null, pendingSecretAction = null, generatedAlphabet = null;
+let importAttempt = null;
 let idleTimer, expiryTimer, messageTimer;
 function message(text, error = false) { $('message').textContent = text; $('message').className = error ? 'error' : ''; $('message').hidden = false; clearTimeout(messageTimer); messageTimer = setTimeout(() => $('message').hidden = true, 9000); }
 function download(value, filename, type = 'application/json') {
@@ -19,7 +21,7 @@ for (const event of ['pointerdown','keydown']) document.addEventListener(event, 
 async function lock() {
   const token = session?.token;
   session = null; key = null; entries = []; editing = null; recoverySecret = '';
-  secretVerifier = null; closeSecretDialog(); resetEditor();
+  secretVerifier = null; closeSecretDialog(); closeImport(); resetEditor();
   clearTimeout(idleTimer); clearTimeout(expiryTimer);
   $('auth-form').reset(); $('recovery-key').textContent = ''; $('entries').replaceChildren(); $('search').value = '';
   for (const id of ['vault','editor','recovery','lock']) $(id).hidden = true;
@@ -200,6 +202,75 @@ $('entry-form').onsubmit = async event => {
 $('export').onclick = async () => {
   try { const data = await request('/entries'); download(JSON.stringify({format:'guard-v1', email, salt, iterations:600000, entries:data},null,2), 'guard-encrypted-backup.json'); }
   catch(e) { message(e.message,true); }
+};
+function closeImport() {
+  importAttempt = null;
+  $('import-form').reset();
+  $('import-status').textContent = '';
+  $('import-status').hidden = true;
+  $('import-submit').disabled = $('import-cancel').disabled = false;
+  $('import-dialog').close();
+}
+$('import').onclick = () => { closeImport(); $('import-dialog').showModal(); };
+$('import-cancel').onclick = closeImport;
+$('import-dialog').oncancel = event => { event.preventDefault(); if (!importAttempt) closeImport(); };
+$('import-form').onsubmit = async event => {
+  event.preventDefault();
+  if (importAttempt || !session) return;
+  const attempt = {};
+  importAttempt = attempt;
+  const activeSession = session;
+  const target = {key, email, salt};
+  const file = $('import-file').files[0];
+  const master = $('import-master').value;
+  const secret = $('import-secret').value;
+  $('import-master').value = $('import-secret').value = '';
+  $('import-submit').disabled = $('import-cancel').disabled = true;
+  $('import-status').hidden = false;
+  $('import-status').textContent = 'Проверяем и расшифровываем копию…';
+  let writing = false;
+  try {
+    const backup = parseBackup(await file.text());
+    if (session !== activeSession || importAttempt !== attempt) return;
+    await openVault();
+    if (session !== activeSession || importAttempt !== attempt) return;
+    const pending = await prepareBackupImport(backup, master, secret, {...target, entries});
+    if (session !== activeSession || importAttempt !== attempt) return;
+    let added = 0;
+    // Keep each encrypted request within the API's 64 KiB body limit.
+    for (let offset = 0; offset < pending.length;) {
+      const batch = [];
+      let size = 16;
+      while (offset < pending.length && batch.length < 100 && size + JSON.stringify(pending[offset]).length < 60000) {
+        const entry = pending[offset++];
+        batch.push(entry);
+        size += JSON.stringify(entry).length + 1;
+      }
+      if (session !== activeSession || importAttempt !== attempt) return;
+      writing = true;
+      const result = await api('', '/entries/import', {entries:batch}, activeSession.token);
+      if (session !== activeSession || importAttempt !== attempt) return;
+      added += result.added;
+      $('import-status').textContent = `Восстановлено записей — ${added}. Обработано — ${offset} из ${pending.length}.`;
+    }
+    await openVault();
+    if (session !== activeSession || importAttempt !== attempt) return;
+    closeImport();
+    message(`Восстановлено записей — ${added}. Пропущено — ${backup.entries.length - added}.`);
+  } catch (error) {
+    if (session !== activeSession || importAttempt !== attempt) return;
+    if (error.status === 401) { await lock(); message('Сеанс завершён. Войдите и повторите импорт.', true); return; }
+    if (writing) {
+      try { await openVault(); } catch { /* Refresh again when the user retries after a network failure. */ }
+      if (session !== activeSession || importAttempt !== attempt) return;
+    }
+    $('import-status').textContent = error.message + (writing ? ' Часть записей могла быть сохранена. Повторите импорт той же копии для завершения.' : '');
+  } finally {
+    if (importAttempt === attempt) {
+      importAttempt = null;
+      $('import-submit').disabled = $('import-cancel').disabled = false;
+    }
+  }
 };
 // Best-effort revocation; server sessions also have an absolute 30-minute expiry.
 window.addEventListener('pagehide', () => {

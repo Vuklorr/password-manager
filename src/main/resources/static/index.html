@@ -20,7 +20,7 @@
   </section>
   <section id="recovery" class="panel" hidden><div class="eyebrow">СОХРАНИТЕ СЕЙЧАС</div><h2>Ваш секретный ключ</h2><p>Он понадобится при каждом входе, в том числе в расширении. Держите копию отдельно от мастер-пароля.</p><code id="recovery-key"></code><button id="download-key" class="secondary">Скачать аварийный комплект</button><label class="check"><input id="key-saved" type="checkbox">Я сохранил ключ в надёжном месте</label><button id="continue" class="primary" disabled>Перейти в хранилище</button></section>
   <section id="vault" hidden>
-    <div class="vault-heading"><div><div class="eyebrow">ЛИЧНОЕ ПРОСТРАНСТВО</div><h1>Ваше хранилище<span id="count" class="count">0</span></h1><p class="muted">Автовыход через 5 минут бездействия.</p></div><div><button id="export" class="secondary">Зашифрованная копия</button> <button id="add" class="primary">+ Добавить запись</button></div></div>
+    <div class="vault-heading"><div><div class="eyebrow">ЛИЧНОЕ ПРОСТРАНСТВО</div><h1>Ваше хранилище<span id="count" class="count">0</span></h1><p class="muted">Автовыход через 5 минут бездействия.</p></div><div class="actions vault-actions"><button id="export" class="secondary">Зашифрованная копия</button><button id="import" class="secondary">Восстановить из копии</button><button id="add" class="primary">+ Добавить запись</button></div></div>
     <input id="search" class="search" type="search" placeholder="Поиск по сайту или логину" aria-label="Поиск по хранилищу">
     <div id="entries" class="entries"></div><div id="empty" class="panel empty" hidden><h2>Здесь будут ваши пароли</h2><p>Добавьте первый сайт и создайте для него уникальный пароль.</p></div>
   </section>
@@ -47,6 +47,18 @@
     <label>Заметка<textarea id="notes" maxlength="4000" rows="3"></textarea></label>
     <div class="actions"><button type="submit" class="primary">Зашифровать и сохранить</button><button id="cancel" type="button" class="secondary">Отмена</button></div>
   </form></section>
+  <dialog id="import-dialog" class="panel" aria-labelledby="import-title">
+    <h2 id="import-title">Восстановить из копии</h2>
+    <p class="small">Записи будут добавлены в открытое хранилище. Существующие записи сохранятся, совпадающие будут пропущены.</p>
+    <form id="import-form">
+      <label>Зашифрованная копия JSON<input id="import-file" type="file" accept=".json,application/json" required></label>
+      <label>Мастер-пароль исходного хранилища<input id="import-master" class="guarded-password" type="password" required minlength="14" maxlength="1024" autocomplete="off"></label>
+      <label>Секретный ключ исходного хранилища<input id="import-secret" class="guarded-password" type="password" required maxlength="64" autocomplete="off" spellcheck="false"></label>
+      <p class="small">Используйте мастер-пароль и секретный ключ, действовавшие при создании копии. Расшифровка выполняется в браузере.</p>
+      <p id="import-status" class="small" role="status" aria-live="polite" hidden></p>
+      <div class="actions"><button id="import-submit" type="submit" class="primary">Восстановить записи</button><button id="import-cancel" type="button" class="secondary">Отмена</button></div>
+    </form>
+  </dialog>
   <dialog id="secret-dialog" class="panel" aria-labelledby="secret-dialog-title">
     <h2 id="secret-dialog-title"></h2>
     <form id="secret-form">

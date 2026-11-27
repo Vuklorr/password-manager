@@ -1,6 +1,7 @@
 import {createRequire} from 'node:module';
 import {readFile} from 'node:fs/promises';
 import assert from 'node:assert/strict';
+import {deriveKeys, encryptEntry} from '../src/main/resources/static/lib/crypto.js';
 const require = createRequire(import.meta.url);
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const baseUrl = process.env.GUARD_SMOKE_URL || 'http://localhost:8080';
@@ -87,6 +88,97 @@ try {
   page.once('dialog', dialog=>dialog.accept()); await page.getByRole('button',{name:'Удалить',exact:true}).click();
   await page.locator('#empty').waitFor({state:'visible'});
 
+  const chooseBackup = data => page.locator('#import-file').setInputFiles({name:'guard-encrypted-backup.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(data))});
+  const importCredentials = async (password = master) => {
+    await page.locator('#import-master').fill(password);
+    await page.locator('#import-secret').fill(secret);
+    await page.locator('#import-submit').click();
+  };
+  await page.locator('#import').click();
+  await chooseBackup(backup);
+  await importCredentials('incorrect long master passphrase');
+  await page.locator('#import-status').filter({hasText:'Копия не расшифрована'}).waitFor();
+  assert.equal(await page.locator('.entry').count(),0);
+  const corrupt = structuredClone(backup);
+  corrupt.entries.push({...corrupt.entries[0],id:crypto.randomUUID()});
+  await chooseBackup(corrupt);
+  await importCredentials();
+  await page.locator('#import-status').filter({hasText:'Копия не расшифрована'}).waitFor();
+  assert.equal(await page.locator('.entry').count(),0);
+  await chooseBackup(backup);
+  // The server commits, but the response is lost. Retrying must preserve a single restored entry.
+  await page.route('**/api/entries/import', async route => { await route.fetch(); await route.abort('failed'); });
+  await importCredentials();
+  await page.locator('#import-status').filter({hasText:'Часть записей могла быть сохранена'}).waitFor();
+  await page.unroute('**/api/entries/import');
+  await importCredentials();
+  await page.locator('#import-dialog').waitFor({state:'hidden'});
+  assert.equal(await page.locator('.entry').count(),1);
+  await page.locator('#import').click();
+  await chooseBackup(backup);
+  await importCredentials();
+  await page.locator('#import-dialog').waitFor({state:'hidden'});
+  assert.equal(await page.locator('.entry').count(),1);
+  await page.getByRole('button',{name:'Изменить',exact:true}).click();
+  assert.equal(await passwordField.inputValue(),password);
+  await page.locator('#cancel').click();
+
+  // Restore an old archive after creating a completely new account with independent keys.
+  await page.locator('#lock').click();
+  await page.locator('#register-tab').click();
+  const destinationEmail = `restored-${crypto.randomUUID()}@example.com`;
+  const destinationMaster = 'new account independent master passphrase';
+  await page.locator('#email').fill(destinationEmail);
+  await page.locator('#master').fill(destinationMaster);
+  await page.locator('#confirm-master').fill(destinationMaster);
+  await page.locator('#auth-submit').click();
+  await page.locator('#recovery').waitFor({state:'visible'});
+  const destinationSecret = await page.locator('#recovery-key').textContent();
+  await page.locator('#key-saved').check(); await page.locator('#continue').click();
+  await page.locator('#import').click();
+  await chooseBackup(backup);
+  await importCredentials();
+  await page.locator('#import-dialog').waitFor({state:'hidden'});
+  await page.getByRole('heading',{name:'Обновлённая почта'}).waitFor();
+  assert.equal(await page.locator('.entry').count(),1);
+  await page.locator('#lock').click();
+  await page.locator('#login-tab').click();
+  await page.locator('#email').fill(destinationEmail);
+  await page.locator('#master').fill(destinationMaster);
+  await page.locator('#secret').fill(destinationSecret);
+  await page.locator('#auth-submit').click(); await page.locator('.entry').waitFor();
+  await page.getByRole('button',{name:'Изменить',exact:true}).click();
+  assert.equal(await passwordField.inputValue(),password);
+  assert.equal(await page.locator('#entry-login').inputValue(),email);
+  assert.equal(await page.locator('#alphabet').inputValue(),'digits');
+  await page.locator('#cancel').click();
+
+  const largerBackup = structuredClone(backup);
+  const {key:sourceKey} = await deriveKeys(master,secret,backup.salt,email);
+  for (let index = 0; index < 8; index++) {
+    const id = crypto.randomUUID();
+    const value = {title:`Большая запись ${index}`,origin:'https://mail.google.com',login:email,password:`Snapshot!${index}`,notes:'Ж'.repeat(4000)};
+    largerBackup.entries.push({id,revision:1,...await encryptEntry(sourceKey,email,id,value)});
+  }
+  const importedBatches = [];
+  await page.route('**/api/entries/import', async route => {
+    const data = route.request().postDataJSON();
+    importedBatches.push(data.entries);
+    assert(Buffer.byteLength(route.request().postData()) < 65536);
+    assert(data.entries.length <= 100);
+    for (const entry of data.entries) assert.deepEqual(Object.keys(entry).sort(),['ciphertext','id','iv']);
+    await route.continue();
+  });
+  await page.locator('#import').click();
+  await chooseBackup(largerBackup);
+  await importCredentials();
+  await page.locator('#import-dialog').waitFor({state:'hidden'});
+  await page.unroute('**/api/entries/import');
+  assert(importedBatches.length > 1);
+  assert.equal(importedBatches.flat().length,8);
+  assert.equal(await page.locator('.entry').count(),9);
+  await page.getByRole('heading',{name:'Обновлённая почта'}).waitFor();
+
   // Real browser DOM and trusted clicks, with the extension transport simulated.
   await page.route('https://mail.google.com/**',route=>route.fulfill({contentType:'text/html',body:'<form method="post" action="/login"><input type="email" autocomplete="username"><input type="password"><button>Войти</button></form>'}));
   await page.goto('https://mail.google.com/');
@@ -114,5 +206,5 @@ try {
   await page.locator('form').evaluate(form=>{form.action='/login';const external=document.createElement('button');form.id='login-form';external.setAttribute('form','login-form');external.setAttribute('formaction','https://attacker.org');document.body.append(external);});
   assert.equal((await fill({origin:'https://mail.google.com',login:'alice',password:'bad'})).ok,false);
   assert.deepEqual(errors,[]);
-  console.log('Browser smoke passed: registration, generation, entropy, secret-gated reveal and copying, encrypted CRUD, relogin, backup, mobile layout, autofill origin/action guards.');
+  console.log('Browser smoke passed: registration, generation, entropy, secret-gated reveal and copying, encrypted CRUD, relogin, backup, authenticated restore, retry after a lost response, restore into a new account, mobile layout, autofill origin/action guards.');
 } finally { await browser.close(); }

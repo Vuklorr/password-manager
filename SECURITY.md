@@ -9,8 +9,8 @@ Implemented controls include client-side AES-256-GCM encryption, separate HKDF-d
 - A compromised application server can serve modified JavaScript that steals secrets on the next login.
 - A compromised browser, extension, operating system, or legitimate destination site can read credentials while they are in use.
 - The extension holds the decryption key in trusted `chrome.storage.session` memory during a session.
-- There is no TOTP/WebAuthn second factor, password/key rotation, or account recovery.
-- Automatic backup import and a complete restore procedure are not implemented or validated.
+- There is no TOTP/WebAuthn second factor, password/key rotation, or recovery of lost master passwords or secret keys.
+- Encrypted record backups can be restored into an unlocked vault using the original master password and secret key. Decryption and re-encryption run in the browser. Import commits in transactional batches and supports retries after interruption. A complete database and server disaster-recovery procedure remains unvalidated.
 - HTTPS, proxy request limits, and shared production rate limiting must be configured for a network deployment.
 - The extension and web application have separate sessions; signing out of one does not sign out of the other.
 

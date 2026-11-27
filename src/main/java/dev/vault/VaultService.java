@@ -25,6 +25,7 @@ public class VaultService {
     record User(UUID id, String salt, String verifier) {}
     public record Session(String token, Instant expiresAt) {}
     public record Entry(UUID id, String iv, String ciphertext, long revision) {}
+    public record ImportedEntry(UUID id, String iv, String ciphertext) {}
 
     public VaultService(JdbcTemplate db, BCryptPasswordEncoder encoder) {
         this.db = db; this.encoder = encoder; this.dummyVerifier = encoder.encode(randomBase64(32));
@@ -80,6 +81,24 @@ public class VaultService {
     public List<Entry> list(UUID owner) {
         return db.query("SELECT id, iv, ciphertext, revision FROM vault_entry WHERE user_id = ? ORDER BY updated_at DESC",
             (rs, n) -> new Entry(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getLong(4)), owner);
+    }
+    @Transactional
+    public int importEntries(UUID owner, List<ImportedEntry> entries) {
+        // Serialize concurrent imports for this vault, including retries after a lost response.
+        db.queryForObject("SELECT id FROM vault_user WHERE id = ? FOR UPDATE", UUID.class, owner);
+        int added = 0;
+        for (ImportedEntry entry : entries) {
+            List<UUID> owners = db.query("SELECT user_id FROM vault_entry WHERE id = ?",
+                (rs, n) -> rs.getObject(1, UUID.class), entry.id);
+            if (!owners.isEmpty()) {
+                if (!owners.getFirst().equals(owner)) throw new ResponseStatusException(CONFLICT, "Не удалось восстановить запись. Повторите импорт.");
+                continue;
+            }
+            db.update("INSERT INTO vault_entry(id, user_id, iv, ciphertext) VALUES (?, ?, ?, ?)",
+                entry.id, owner, entry.iv, entry.ciphertext);
+            added++;
+        }
+        return added;
     }
     @Transactional
     public Entry save(UUID owner, UUID id, String iv, String ciphertext, long revision) {

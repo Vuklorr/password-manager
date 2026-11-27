@@ -27,6 +27,10 @@ public class VaultController {
     record EntryRequest(@NotNull @Pattern(regexp="[A-Za-z0-9+/]{16}") String iv,
         @NotNull @Size(min=24,max=45000) @Pattern(regexp="[A-Za-z0-9+/]+={0,2}") String ciphertext,
         @Min(0) long revision) {}
+    record ImportEntry(@NotNull UUID id,
+        @NotNull @Pattern(regexp="[A-Za-z0-9+/]{16}") String iv,
+        @NotNull @Size(min=24,max=45000) @Pattern(regexp="[A-Za-z0-9+/]+={0,2}") String ciphertext) {}
+    record ImportRequest(@NotNull @Size(min=1,max=100) List<@NotNull @Valid ImportEntry> entries) {}
 
     void limit(HttpServletRequest request) { service.rateLimit("ip:" + request.getRemoteAddr(), 60, 60); }
     @GetMapping("/health") Map<String, String> health() { return Map.of("status", "ok"); }
@@ -43,6 +47,11 @@ public class VaultController {
     @PostMapping("/auth/logout") @ResponseStatus(HttpStatus.NO_CONTENT)
     void logout(@RequestHeader("Authorization") String bearer) { service.logout(bearer.substring(7)); }
     @GetMapping("/entries") List<VaultService.Entry> entries(Authentication auth) { return service.list((UUID)auth.getPrincipal()); }
+    @PostMapping("/entries/import") Map<String, Integer> importEntries(Authentication auth, @Valid @RequestBody ImportRequest body) {
+        List<VaultService.ImportedEntry> entries = body.entries.stream()
+            .map(entry -> new VaultService.ImportedEntry(entry.id, entry.iv, entry.ciphertext)).toList();
+        return Map.of("added", service.importEntries((UUID)auth.getPrincipal(), entries));
+    }
     @PutMapping("/entries/{id}") VaultService.Entry save(Authentication auth, @PathVariable UUID id, @Valid @RequestBody EntryRequest body) {
         return service.save((UUID)auth.getPrincipal(), id, body.iv, body.ciphertext, body.revision);
     }

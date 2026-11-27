@@ -5,7 +5,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.Map;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.Executors;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -23,6 +25,7 @@ class VaultIntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate db;
+    @Autowired VaultService service;
 
     String register(String email, String key) throws Exception {
         return json.readTree(mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
@@ -85,5 +88,40 @@ class VaultIntegrationTest {
         mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
             .content(json.writeValueAsString(Map.of("email",email,"authKey",VaultService.randomBase64(32)))))
             .andExpect(status().isTooManyRequests());
+    }
+    @Test void importsAreValidatedIsolatedTransactionalAndSafeToRetry() throws Exception {
+        String aliceEmail = "import-a-"+UUID.randomUUID()+"@example.com";
+        String alice = register(aliceEmail, VaultService.randomBase64(32));
+        String bob = register("import-b-"+UUID.randomUUID()+"@example.com", VaultService.randomBase64(32));
+        UUID ownId = UUID.randomUUID(), foreignId = UUID.randomUUID(), newId = UUID.randomUUID();
+        mvc.perform(put("/api/entries/"+foreignId).header("Authorization","Bearer "+bob)
+            .contentType(MediaType.APPLICATION_JSON).content(body(0))).andExpect(status().isOk());
+        Map<String,Object> ownEntry = Map.of("id",ownId,"iv",VaultService.randomBase64(12),"ciphertext",VaultService.randomBase64(80));
+        Map<String,Object> foreignEntry = Map.of("id",foreignId,"iv",VaultService.randomBase64(12),"ciphertext",VaultService.randomBase64(80));
+        String batch = json.writeValueAsString(Map.of("entries",List.of(ownEntry)));
+        mvc.perform(post("/api/entries/import").contentType(MediaType.APPLICATION_JSON).content(batch)).andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/entries/import").header("Authorization","Bearer "+alice)
+            .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("entries",List.of(ownEntry,foreignEntry)))))
+            .andExpect(status().isConflict());
+        assertThat(db.queryForObject("SELECT count(*) FROM vault_entry WHERE id = ?",Integer.class,ownId)).isZero();
+        for (int attempt = 0; attempt < 2; attempt++) {
+            mvc.perform(post("/api/entries/import").header("Authorization","Bearer "+alice)
+                .contentType(MediaType.APPLICATION_JSON).content(batch))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.added").value(attempt == 0 ? 1 : 0));
+        }
+        assertThat(db.queryForObject("SELECT ciphertext FROM vault_entry WHERE id = ?",String.class,ownId)).isEqualTo(ownEntry.get("ciphertext"));
+        mvc.perform(post("/api/entries/import").header("Authorization","Bearer "+alice)
+            .contentType(MediaType.APPLICATION_JSON).content("{\"entries\":[{\"id\":\""+newId+"\",\"iv\":\"bad\",\"ciphertext\":\"bad\"}]}"))
+            .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/entries/import").header("Authorization","Bearer "+alice)
+            .contentType(MediaType.APPLICATION_JSON).content("{\"entries\":[null]}"))
+            .andExpect(status().isBadRequest());
+        UUID owner = db.queryForObject("SELECT id FROM vault_user WHERE email = ?",UUID.class,aliceEmail);
+        var entry = new VaultService.ImportedEntry(newId,VaultService.randomBase64(12),VaultService.randomBase64(80));
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            var first = workers.submit(() -> service.importEntries(owner,List.of(entry)));
+            var second = workers.submit(() -> service.importEntries(owner,List.of(entry)));
+            assertThat(first.get() + second.get()).isEqualTo(1);
+        }
     }
 }
