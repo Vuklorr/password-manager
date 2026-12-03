@@ -15,6 +15,7 @@
 .generator button { min-height: 45px; }
 .entropy { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .entropy output { flex-basis: 100%; }
+.entropy-scale { width: 100%; max-width: 24rem; }
 #secret-dialog, #import-dialog { width: min(460px, calc(100% - 36px)); max-height: calc(100% - 36px); overflow-y: auto; color: var(--ink); }
 #secret-dialog::backdrop, #import-dialog::backdrop { background: #152c3270; }
 .vault-actions { flex-wrap: wrap; justify-content: flex-end; }
@@ -22,4 +23,72 @@
 @media (max-width: 560px) {
   .generator { grid-template-columns: minmax(0, 1fr) 5.5rem; }
   .generator button { grid-column: 1 / -1; justify-self: start; }
+}
+
+.security-dialog {
+  width: min(840px, calc(100% - 36px));
+  max-height: calc(100% - 36px);
+  overflow: auto;
+  color: var(--ink);
+}
+.security-dialog::backdrop { background: #152c3270; }
+.security-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.security-heading h2 { margin: 0; font-size: clamp(20px, 4vw, 29px); }
+.security-nav { display: flex; flex-wrap: wrap; gap: 8px; padding: 18px 0; border-bottom: 1px solid var(--line); }
+.security-dialog h3 { margin: 22px 0 6px; font-size: 19px; }
+.security-dialog h3 + p { margin: 6px 0 16px; }
+.mono { font-family: monospace; overflow-wrap: anywhere; }
+.security-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.security-data { min-width: 0; padding: 15px; border: 1px solid var(--line); border-radius: 12px; background: #fbfcf9; }
+.security-label { font-size: 12px; font-weight: 700; }
+.security-data code, .security-data pre, .security-experiment code, #storage-sql {
+  margin: 6px 0 0;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink);
+  font: 13px/1.5 monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.security-data .demo-password { margin: 6px 0 13px; font-size: 17px; white-space: break-spaces; }
+.security-stat { display: block; font-size: 21px; font-weight: 650; color: var(--green); }
+.security-comparison { margin-top: 16px; font-size: 13px; }
+.scale-label { display: flex; justify-content: space-between; gap: 8px; }
+.security-comparison meter, .entropy-scale meter { width: 100%; height: 14px; display: block; }
+.security-comparison meter { margin: 3px 0 9px; }
+.security-comparison meter::-webkit-meter-bar, .entropy-scale meter::-webkit-meter-bar { background: var(--mint); border: 0; }
+.security-comparison meter::-webkit-meter-optimum-value, .entropy-scale meter::-webkit-meter-optimum-value { background: var(--green); }
+.security-comparison meter::-moz-meter-bar, .entropy-scale meter::-moz-meter-bar { background: var(--green); }
+#demo-reference-meter::-webkit-meter-optimum-value { background: #a76e30; }
+#demo-reference-meter::-moz-meter-bar { background: #a76e30; }
+.security-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 14px 0; }
+.security-facts div { min-width: 0; padding: 12px; border-radius: 10px; background: var(--mint); }
+.security-facts strong, .security-facts span { display: block; }
+.security-facts strong { font-size: clamp(16px, 3vw, 24px); color: var(--green); }
+.security-facts span { font-size: 12px; overflow-wrap: anywhere; }
+.security-experiment { margin: 14px 0; }
+.security-experiment span { font-size: 13px; }
+.security-experiment code { display: inline-block; margin: 0 0 0 8px; }
+.security-data code + .security-label { margin-top: 12px; }
+.security-action { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 14px; }
+.security-note { border-left: 3px solid var(--green); padding-left: 12px; margin: 17px 0 0; font-size: 14px; }
+.security-error { color: #8d342f; }
+#storage-request, #storage-response { max-height: 16rem; overflow: auto; }
+#storage-query { margin: 13px 0; }
+#storage-query summary { cursor: pointer; font-size: 13px; }
+#show-storage-demo { margin-top: 10px; }
+@media (max-width: 900px) {
+  #open-security { margin-left: auto; }
+  #lock { margin-left: 0; }
+}
+@media (max-width: 560px) {
+  header { gap: 8px; }
+  #open-security, #lock { padding: 8px; }
+  .security-dialog { padding: 16px; }
+  .security-nav button { padding: 8px; }
+  .security-grid { grid-template-columns: 1fr; }
+  .security-facts { gap: 6px; }
+  .security-facts div { padding: 8px; }
+  .security-experiment code { display: block; margin: 4px 0 0; }
 }

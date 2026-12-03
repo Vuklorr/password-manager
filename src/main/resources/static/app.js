@@ -2,11 +2,12 @@ import {api} from './lib/api.js';
 import {deriveKeys, encryptEntry, decryptEntry, generatePassword, passwordEntropy, newSecret, randomSalt, normalizeEmail} from './lib/crypto.js';
 import {trustedOrigin} from './lib/origin.js';
 import {parseBackup, prepareBackupImport} from './backup.js';
+import {closeSecurityDemo, formatBits, inspectStoredEntry, openSecurityDemo, showEntropyOnMeter} from './security.js';
 
 const $ = id => document.getElementById(id);
 let registering = false, session = null, key = null, email = '', salt = '', entries = [], editing = null, recoverySecret = '';
 let secretVerifier = null, pendingSecretAction = null, generatedAlphabet = null;
-let importAttempt = null;
+let importAttempt = null, lastSavedEntry = null;
 let idleTimer, expiryTimer, messageTimer;
 function message(text, error = false) { $('message').textContent = text; $('message').className = error ? 'error' : ''; $('message').hidden = false; clearTimeout(messageTimer); messageTimer = setTimeout(() => $('message').hidden = true, 9000); }
 function download(value, filename, type = 'application/json') {
@@ -21,7 +22,7 @@ for (const event of ['pointerdown','keydown']) document.addEventListener(event, 
 async function lock() {
   const token = session?.token;
   session = null; key = null; entries = []; editing = null; recoverySecret = '';
-  secretVerifier = null; closeSecretDialog(); closeImport(); resetEditor();
+  secretVerifier = null; lastSavedEntry = null; closeSecretDialog(); closeImport(); closeSecurityDemo(); resetEditor();
   clearTimeout(idleTimer); clearTimeout(expiryTimer);
   $('auth-form').reset(); $('recovery-key').textContent = ''; $('entries').replaceChildren(); $('search').value = '';
   for (const id of ['vault','editor','recovery','lock']) $(id).hidden = true;
@@ -29,6 +30,7 @@ async function lock() {
   if (token) await api('', '/auth/logout', {}, token).catch(() => {});
 }
 $('lock').onclick = () => lock();
+$('open-security').onclick = () => openSecurityDemo(session ? salt : '');
 function mode(register) {
   registering = register;
   $('login-tab').className = register ? 'secondary' : 'selected'; $('register-tab').className = register ? 'selected' : 'secondary';
@@ -83,7 +85,9 @@ function render() {
     const actions = document.createElement('div'); actions.className = 'actions';
     actions.append(button('Копировать логин', () => copy(entry.login)),
       button('Копировать пароль', () => askForSecret('Копировать пароль', () => copy(entry.password))),
-      button('Изменить', () => edit(entry)), button('Удалить', async () => {
+      button('Изменить', () => edit(entry)), button('Как хранится', () => inspectStoredEntry(salt,
+        lastSavedEntry?.id === entry.id ? lastSavedEntry.body : null,
+        async () => (await request('/entries')).find(item => item.id === entry.id))), button('Удалить', async () => {
         if (!confirm(`Удалить «${entry.title}»?`)) return;
         await request(`/entries/${entry.id}`, undefined, 'DELETE'); await openVault();
       }));
@@ -144,16 +148,17 @@ function resetEditor() {
   setPasswordVisible(false);
   $('entry-form').reset();
   generatedAlphabet = null;
-  $('entropy').hidden = true;
+  $('entropy').hidden = $('entropy-scale').hidden = true;
 }
 function showEntropy() {
   const password = $('entry-password').value;
   if (!password) { message('Введите пароль для расчёта энтропии.', true); return; }
   const {length, alphabetSize, bits} = passwordEntropy(password, generatedAlphabet);
-  const result = bits.toLocaleString('ru-RU', {minimumFractionDigits:2, maximumFractionDigits:2});
-  $('entropy').textContent = `Энтропия по формуле L × log₂ A = ${length} × log₂ ${alphabetSize} = ${result} бит.` +
-    (generatedAlphabet ? '' : ' Оценка для введённого пароля при случайном выборе символов.');
+  $('entropy').textContent = `Энтропия по формуле L × log₂ A = ${length} × log₂ ${alphabetSize} = ${formatBits(bits)} бит.` +
+    (generatedAlphabet ? '' : ' Оценка при случайном выборе символов. Предсказуемые слова и шаблоны подбираются быстрее.');
   $('entropy').hidden = false;
+  $('entropy-scale').hidden = !generatedAlphabet;
+  if (generatedAlphabet) showEntropyOnMeter($('entropy-meter'), bits);
 }
 function generate() {
   const alphabet = $('alphabet').value;
@@ -182,11 +187,12 @@ $('show-password').onclick = () => {
   if ($('entry-password').type === 'text') setPasswordVisible(false);
   else askForSecret('Показать пароль', () => setPasswordVisible(true));
 };
-$('entry-password').oninput = () => { generatedAlphabet = null; $('entropy').hidden = true; };
+$('entry-password').oninput = () => { generatedAlphabet = null; $('entropy').hidden = $('entropy-scale').hidden = true; };
 $('generate').onclick = () => { try { generate(); } catch (error) { message(error.message, true); } };
 $('calculate-entropy').onclick = showEntropy;
 $('entry-form').onsubmit = async event => {
   event.preventDefault(); const submit = event.submitter; submit.disabled = true;
+  const activeSession = session;
   try {
     const origin = trustedOrigin($('site').value);
     const password = $('entry-password').value;
@@ -194,8 +200,13 @@ $('entry-form').onsubmit = async event => {
     const value = {title:$('title').value.trim(), origin, login:$('entry-login').value, password, notes:$('notes').value,
       ...(generatedAlphabet ? {generatedAlphabet} : {})};
     const id = editing?.id || crypto.randomUUID();
+    const revision = editing?.revision || 0;
     const encrypted = await encryptEntry(key, email, id, value);
-    await request(`/entries/${id}`, {...encrypted, revision:editing?.revision || 0}, 'PUT');
+    if (session !== activeSession) return;
+    const body = {...encrypted, revision};
+    await request(`/entries/${id}`, body, 'PUT');
+    if (session !== activeSession) return;
+    lastSavedEntry = {id, body};
     resetEditor(); editing = null; $('editor').hidden = true; await openVault(); message('Запись зашифрована и сохранена.');
   } catch (error) { message(error.message,true); } finally { submit.disabled = false; }
 };

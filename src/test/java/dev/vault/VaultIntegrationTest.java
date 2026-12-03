@@ -40,9 +40,10 @@ class VaultIntegrationTest {
         String token = register(email,key);
         String stored = db.queryForObject("SELECT verifier FROM vault_user WHERE email = ?",String.class,email);
         assertThat(stored).startsWith("$2a$12$").isNotEqualTo(key);
+        String salt = db.queryForObject("SELECT salt FROM vault_user WHERE email = ?",String.class,email);
         assertThat(db.queryForObject("SELECT count(*) FROM vault_session WHERE token_hash = ?",Integer.class,token)).isZero();
         mvc.perform(post("/api/auth/params").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("email",email))))
-            .andExpect(status().isOk()).andExpect(jsonPath("$.iterations").value(600000));
+            .andExpect(status().isOk()).andExpect(jsonPath("$.iterations").value(600000)).andExpect(jsonPath("$.salt").value(salt));
         mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
             .content(json.writeValueAsString(Map.of("email",email,"authKey",VaultService.randomBase64(32)))))
             .andExpect(status().isUnauthorized());
@@ -55,8 +56,15 @@ class VaultIntegrationTest {
         String alice = register("a-"+UUID.randomUUID()+"@example.com", VaultService.randomBase64(32));
         String bob = register("b-"+UUID.randomUUID()+"@example.com", VaultService.randomBase64(32));
         String id = UUID.randomUUID().toString();
-        mvc.perform(put("/api/entries/"+id).header("Authorization","Bearer "+alice).contentType(MediaType.APPLICATION_JSON).content(body(0)))
+        String request = body(0);
+        JsonNode encrypted = json.readTree(request);
+        String iv = encrypted.get("iv").asText(), ciphertext = encrypted.get("ciphertext").asText();
+        mvc.perform(put("/api/entries/"+id).header("Authorization","Bearer "+alice).contentType(MediaType.APPLICATION_JSON).content(request))
             .andExpect(status().isOk()).andExpect(jsonPath("$.revision").value(1));
+        assertThat(db.queryForMap("SELECT iv, ciphertext FROM vault_entry WHERE id = ?",UUID.fromString(id)))
+            .containsEntry("iv",iv).containsEntry("ciphertext",ciphertext);
+        mvc.perform(get("/api/entries").header("Authorization","Bearer "+alice)).andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].iv").value(iv)).andExpect(jsonPath("$[0].ciphertext").value(ciphertext));
         mvc.perform(get("/api/entries").header("Authorization","Bearer "+bob)).andExpect(status().isOk()).andExpect(content().json("[]"));
         mvc.perform(put("/api/entries/"+id).header("Authorization","Bearer "+bob).contentType(MediaType.APPLICATION_JSON).content(body(1)))
             .andExpect(status().isConflict());

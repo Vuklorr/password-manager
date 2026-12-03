@@ -2,7 +2,7 @@
 <html lang="ru">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Guard — менеджер паролей</title><link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head>
 <body>
-<header><a class="brand" href="/">◈ GUARD<span>Личное хранилище</span></a><span class="pill">AES-256 · шифрование в браузере</span><button id="lock" hidden class="secondary">Выход</button></header>
+<header><a class="brand" href="/">◈ GUARD<span>Личное хранилище</span></a><span class="pill">AES-256 · шифрование в браузере</span><button id="open-security" type="button" class="secondary">Безопасность</button><button id="lock" hidden class="secondary">Выход</button></header>
 <main>
   <section id="welcome" class="intro"><div class="eyebrow">ВАШИ ПАРОЛИ. ПОД ВАШИМ КОНТРОЛЕМ.</div><h1>Один ключ.<br>Спокойнее каждый вход.</h1><p>Отдельные сложные пароли для каждого сайта.<br>Точное совпадение адреса перед автозаполнением.</p><div class="features"><span>↗ Защита от похожих доменов</span><span>◈ Секреты зашифрованы до отправки</span></div></section>
   <section id="auth" class="panel auth-panel">
@@ -43,10 +43,88 @@
     <div class="entropy">
       <button id="calculate-entropy" type="button" class="secondary">Посчитать энтропию</button>
       <output id="entropy" for="entry-password" class="small" hidden></output>
+      <div id="entropy-scale" class="entropy-scale small" hidden>
+        <meter id="entropy-meter" min="0" max="160" value="0" aria-label="Энтропия сгенерированного пароля" aria-describedby="entropy"></meter>
+        <span class="scale-label"><span>0 бит</span><span>160+ бит</span></span>
+      </div>
     </div>
     <label>Заметка<textarea id="notes" maxlength="4000" rows="3"></textarea></label>
     <div class="actions"><button type="submit" class="primary">Зашифровать и сохранить</button><button id="cancel" type="button" class="secondary">Отмена</button></div>
   </form></section>
+  <dialog id="security-dialog" class="panel security-dialog" aria-labelledby="security-title">
+    <div class="security-heading"><h2 id="security-title">Информационная безопасность</h2><button id="close-security" type="button" class="secondary">Закрыть</button></div>
+    <nav class="security-nav" aria-label="Разделы демонстрации">
+      <button type="button" class="selected" data-security-section="generation" aria-controls="security-generation" aria-pressed="true">Генерация паролей</button>
+      <button type="button" class="secondary" data-security-section="salt" aria-controls="security-salt" aria-pressed="false">Соль и перебор</button>
+      <button type="button" class="secondary" data-security-section="storage" aria-controls="security-storage" aria-pressed="false">Шифрование и БД</button>
+    </nav>
+    <section id="security-generation" aria-labelledby="demo-generator-title">
+      <h3 id="demo-generator-title">Сколько вариантов у пароля?</h3>
+      <p>Guard выбирает каждый символ через <span class="mono">crypto.getRandomValues()</span>. Например, у 6 цифр всего миллион вариантов, а у 24 символов ASCII — около 2,92 × 10<sup>47</sup>.</p>
+      <form id="demo-generator" class="generator security-generator">
+        <label>Алфавит<select id="demo-alphabet">
+          <option value="digits">Цифры (0–9)</option>
+          <option value="lowercase">Строчные буквы (a–z)</option>
+          <option value="alphanumeric">Цифры и буквы (0–9, a–z, A–Z)</option>
+          <option value="ascii" selected>ASCII (95 печатных символов)</option>
+        </select></label>
+        <label>Длина<input id="demo-length" type="number" min="6" max="128" value="24" required></label>
+        <button type="submit" class="primary">Сгенерировать пример</button>
+      </form>
+      <div class="security-data" id="demo-generation-result" hidden>
+        <div class="security-label">Демонстрационный пароль</div>
+        <code id="demo-password" class="demo-password"></code>
+        <output id="demo-entropy" for="demo-alphabet demo-length" class="security-stat"></output>
+        <div class="small muted" id="demo-password-space"></div>
+        <div class="security-comparison">
+          <div class="scale-label"><span>6 случайных цифр</span><span id="demo-reference-bits"></span></div>
+          <meter id="demo-reference-meter" min="0" max="160" value="0" aria-label="Энтропия шести случайных цифр"></meter>
+          <div class="scale-label"><span>Ваш пример</span><span id="demo-selected-bits"></span></div>
+          <meter id="demo-password-meter" min="0" max="160" value="0" aria-label="Энтропия демонстрационного пароля"></meter>
+          <div class="scale-label small muted"><span>0 бит</span><span>160+ бит</span></div>
+        </div>
+      </div>
+      <p id="demo-generation-error" class="security-error" role="alert" hidden></p>
+    </section>
+    <section id="security-salt" aria-labelledby="demo-salt-title" hidden>
+      <h3 id="demo-salt-title">Один мастер-пароль, две случайные соли</h3>
+      <p>В опыте меняется только соль. Посмотрите, как меняется результат вычисления ключа при одинаковом демонстрационном мастер-пароле.</p>
+      <div class="security-data" id="own-salt" hidden><div class="security-label">Соль вашего аккаунта · Base64</div><code id="own-salt-value"></code></div>
+      <div class="security-facts">
+        <div><strong>32 байта</strong><span>размер соли · 256 бит</span></div>
+        <div><strong>2<sup>256</sup></strong><span>вариантов · шанс совпадения двух солей 1 из 2<sup>256</sup></span></div>
+        <div><strong id="demo-kdf-rounds"></strong><span>итераций PBKDF2-HMAC-SHA256</span></div>
+      </div>
+      <div class="security-experiment"><span>Тестовый мастер-пароль</span><code id="demo-master"></code></div>
+      <div class="security-grid" id="demo-salt-result" hidden>
+        <div class="security-data"><div class="security-label">Соль A · Base64</div><code id="demo-salt-a"></code><div class="security-label">Начало производного значения</div><code id="demo-derived-a"></code></div>
+        <div class="security-data"><div class="security-label">Соль B · Base64</div><code id="demo-salt-b"></code><div class="security-label">Начало производного значения</div><code id="demo-derived-b"></code></div>
+      </div>
+      <div class="security-action"><button id="run-salt-demo" type="button" class="primary">Сгенерировать две соли</button><span id="demo-salt-status" role="status" class="small"></span></div>
+      <p class="security-note"><strong>При утечке базы.</strong> Соль хранится открыто. Разные соли делают заранее вычисленные таблицы бесполезными для других аккаунтов. Подбор для одного аккаунта возможен в принципе, но каждый вариант нужно вычислять заново. В Guard для вывода ключей также требуется отдельный случайный 256-битный секрет.</p>
+    </section>
+    <section id="security-storage" aria-labelledby="demo-storage-title" hidden>
+      <h3 id="demo-storage-title">От браузера до базы данных</h3>
+      <p>Браузер шифрует всю запись через AES‑256‑GCM. Для каждого сохранения он создаёт новый 96-битный IV. В запросе уходят IV, шифротекст с тегом целостности и версия записи.</p>
+      <div id="storage-demo">
+        <div class="security-grid" id="demo-storage-result" hidden>
+          <div class="security-data"><div class="security-label">Тестовые данные в браузере</div><pre id="demo-plaintext"></pre></div>
+          <div class="security-data"><div class="security-label">Тело PUT для тестовых данных</div><pre id="demo-payload"></pre></div>
+        </div>
+        <div class="security-action"><button id="run-storage-demo" type="button" class="primary">Зашифровать пример</button><span id="demo-storage-status" class="small" role="status"></span></div>
+        <p class="small">Пример вычисляется локально. Чтобы увидеть данные из БД, сохраните запись в хранилище и нажмите на ней «Как хранится».</p>
+      </div>
+      <div id="storage-record" hidden>
+        <p id="storage-record-status" role="status" class="small"></p>
+        <div class="security-grid" id="storage-record-result" hidden>
+          <div class="security-data"><div class="security-label" id="storage-request-label">Запрос PUT этой записи</div><pre id="storage-request" tabindex="0" aria-labelledby="storage-request-label" hidden></pre><p id="storage-no-request" class="small">Тело запроса доступно для последней записи, сохранённой в текущем сеансе.</p></div>
+          <div class="security-data"><div class="security-label" id="storage-response-label">Строка vault_entry · ответ GET /api/entries</div><pre id="storage-response" tabindex="0" aria-labelledby="storage-response-label"></pre></div>
+        </div>
+        <details id="storage-query" hidden><summary>Посмотреть SQL-запрос для этой записи</summary><pre id="storage-sql"></pre></details>
+        <button id="show-storage-demo" class="secondary" type="button">Открыть тестовый пример</button>
+      </div>
+    </section>
+  </dialog>
   <dialog id="import-dialog" class="panel" aria-labelledby="import-title">
     <h2 id="import-title">Восстановить из копии</h2>
     <p class="small">Записи будут добавлены в открытое хранилище. Существующие записи сохранятся, совпадающие будут пропущены.</p>
